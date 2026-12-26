@@ -1,0 +1,66 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Simulator app (Xcode 27)
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcodebuild -version | grep -q '^Xcode 27'
+
+      - name: Build for the iOS simulator
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace Main.xcworkspace \
+            -scheme GistHub \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            -IDEBuildingContinueBuildingAfterErrors=YES \
+            CODE_SIGN_IDENTITY=- \
+            | tee build.log | xcbeautify --renderer github-actions
+
+      - name: List errors
+        if: failure()
+        run: grep -E '(error:|BUILD FAILED)' build.log | sort -u | head -200
+
+      - name: Package the app
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/DerivedData/Build/Products/Debug-iphonesimulator/GistHub.app \
+            GistHub-simulator.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GistHub-simulator
+          path: GistHub-simulator.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
